@@ -300,11 +300,14 @@ func (p *proxy) respond(w http.ResponseWriter, r *http.Request, res *http.Respon
 		h["Date"] = nil // stop net/http from adding one
 	}
 
-	rc := &countingWriter{ResponseWriter: w}
+	// Held until the answer is ready, not until a slow phone has received it.
+	slot := lease{c: p.big, ctx: r.Context()}
+	defer slot.release()
+	rc := &countingWriter{ResponseWriter: w, slot: &slot}
 	in := &countingReader{r: res.Body}
 	kind := kindNone
 	defer func() {
-		p.stats.add(categoryOf(ct, kind), in.n, rc.n)
+		p.stats.add(categoryOf(ct, kind), in.total(), rc.n)
 		if requestLog {
 			hb := 0
 			for k, vs := range h {
@@ -312,27 +315,28 @@ func (p *proxy) respond(w http.ResponseWriter, r *http.Request, res *http.Respon
 					hb += len(k) + len(v) + 4
 				}
 			}
-			log.Printf("REQ %d %s %s in=%d out=%d headers=%d %s", res.StatusCode, dest, ct, in.n, rc.n, hb, r.URL)
+			log.Printf("REQ %d %s %s in=%d out=%d headers=%d %s", res.StatusCode, dest, ct, in.total(), rc.n, hb, r.URL)
 		}
 	}()
 	// A transfer that broke off must not look finished.
 	settle := func() {
-		if in.err != nil {
+		if in.failed() {
 			panic(http.ErrAbortHandler)
 		}
 	}
 	pass := func(body io.Reader) {
 		w.WriteHeader(res.StatusCode)
+		if res.ContentLength < 0 {
+			rc.flush() // an event stream may stay silent for long
+		}
 		copyFlush(rc, body, res.ContentLength < 0)
 		settle()
 		for k, v := range res.Trailer {
 			h[http.TrailerPrefix+k] = v
 		}
 	}
-	slot := lease{c: p.big}
-	defer slot.release()
 	// Scripts fetch fragments and mislabelled data too; only pages are rewritten.
-	page := dest == "document" || dest == "iframe" || dest == "frame" || dest == "embed" || dest == "object" || dest == "" && strings.HasPrefix(r.Header.Get("Accept"), "text/html")
+	page := dest == "document" || dest == "iframe" || dest == "frame" || dest == "embed" || dest == "object" || dest == "" && strings.HasPrefix(r.Header.Get("Accept"), "text/html") && strings.Contains(r.Header.Get("Accept"), "application/xhtml+xml")
 
 	noBody := r.Method == "HEAD" || res.StatusCode == 204 || res.StatusCode == 304
 	switch {
@@ -414,10 +418,19 @@ func (p *proxy) respond(w http.ResponseWriter, r *http.Request, res *http.Respon
 	streaming := kind == kindHTML || (res.ContentLength < 0 && !asset)
 	if streaming {
 		p.streamText(w, rc, r, res, h, in, enc, kind, br, cfg)
-		settle()
+		if !page { // browsers show as much of a page as arrived
+			settle()
+		}
 		return
 	}
 	wire, rest, ok := readBody(in, &http.Response{}, maxText, nil)
+	if !ok && enc != "" && in.failed() {
+		// Some servers state the length before compression. Complete is complete.
+		if _, err := inflate(wire, enc, 4*maxText, &slot); err == nil {
+			in.forgive()
+			ok = true
+		}
+	}
 	if !ok {
 		pass(rest)
 		return
@@ -444,6 +457,9 @@ func (p *proxy) respond(w http.ResponseWriter, r *http.Request, res *http.Respon
 }
 
 var maybeVersion = regexp.MustCompile(`[-._/]([0-9a-fA-F]{8,})(?:[-._/]|$)|[-._]([0-9A-Za-z_-]{8})\.(?:js|css|woff2)$`)
+
+// Addresses of pictures contain IDs too, and an avatar keeps its ID when it changes.
+var immutable = regexp.MustCompile(`\.(?:js|css|woff2)$`)
 
 // versioned reports a hash in the name. A hash has digits and letters, where a
 // word or a date has only one of them.
@@ -473,8 +489,8 @@ func stayFresh(h http.Header, path string) {
 		left = int(time.Until(t).Seconds())
 	}
 	age, _ := strconv.Atoi(h.Get("Age"))
-	left = max(left-age, min(left, 3600)) // the CDN's age counts against us for an hour at most
-	if versioned(path) {                  // a new version would have a new name
+	left = max(left-age, min(left, 3600))               // the CDN's age counts against us for an hour at most
+	if immutable.MatchString(path) && versioned(path) { // a new version would have a new name
 		left = max(left, 7*24*3600)
 	}
 	h.Del("Age")
@@ -489,14 +505,20 @@ func isManifest(path string) bool {
 // lease is one request's place among the few that may hold a large body.
 type lease struct {
 	c    chan struct{}
+	ctx  context.Context
 	held bool
 }
 
-func (l *lease) acquire() {
+func (l *lease) acquire() error {
 	if !l.held {
-		l.c <- struct{}{}
-		l.held = true
+		select {
+		case l.c <- struct{}{}:
+			l.held = true
+		case <-l.ctx.Done():
+			return l.ctx.Err()
+		}
 	}
+	return nil
 }
 
 func (l *lease) release() {
@@ -518,8 +540,9 @@ func inflate(wire []byte, enc string, limit int64, slot *lease) ([]byte, error) 
 	var b bytes.Buffer
 	n, err := io.Copy(&b, io.LimitReader(d, 2<<20))
 	if err == nil && n == 2<<20 {
-		slot.acquire()
-		_, err = io.Copy(&b, io.LimitReader(d, limit-n+1))
+		if err = slot.acquire(); err == nil {
+			_, err = io.Copy(&b, io.LimitReader(d, limit-n+1))
+		}
 	}
 	if int64(b.Len()) > limit {
 		err = errTooLarge
@@ -531,7 +554,7 @@ func inflate(wire []byte, enc string, limit int64, slot *lease) ([]byte, error) 
 func readBody(in io.Reader, res *http.Response, limit int64, slot *lease) (b []byte, rest io.Reader, ok bool) {
 	b, err := io.ReadAll(io.LimitReader(in, limit+1))
 	if err != nil || int64(len(b)) > limit {
-		return nil, io.MultiReader(bytes.NewReader(b), in), false
+		return b, io.MultiReader(bytes.NewReader(b), in), false
 	}
 	if enc := res.Header.Get("Content-Encoding"); enc != "" {
 		out, err := inflate(b, enc, 4*maxText, slot)
@@ -655,8 +678,12 @@ func (p *proxy) image(raw []byte, j imageJob) result {
 	}
 	return p.cache.do(keyOf(raw, pipelineVersion, j.maxW, j.quality, flags), func() result {
 		if bigImage(raw) {
-			bigPicture <- struct{}{}
-			defer func() { <-bigPicture }()
+			select {
+			case bigPicture <- struct{}{}:
+				defer func() { <-bigPicture }()
+			case <-time.After(5 * time.Second):
+				return result{enc: busy} // the original will do
+			}
 		}
 		p.encoders <- struct{}{}
 		defer func() { <-p.encoders }()
@@ -720,12 +747,15 @@ func (p *proxy) text(kind textKind, plain []byte, avif bool) result {
 	})
 	if r.enc == "br*" && !first {
 		if _, busy := p.recompiling.LoadOrStore(k, true); !busy {
-			go func() {
-				defer p.recompiling.Delete(k)
-				p.recompile <- struct{}{}
-				defer func() { <-p.recompile }()
-				p.cache.put(k, result{body: brotliBytes(prepare(), 11, kind != kindFont), enc: "br"})
-			}()
+			select {
+			case p.recompile <- struct{}{}:
+				go func() {
+					defer func() { <-p.recompile; p.recompiling.Delete(k) }()
+					p.cache.put(k, result{body: brotliBytes(prepare(), 11, kind != kindFont), enc: "br"})
+				}()
+			default: // some other time
+				p.recompiling.Delete(k)
+			}
 		}
 	}
 	return r
@@ -755,6 +785,9 @@ func (p *proxy) streamText(w http.ResponseWriter, rc *countingWriter, r *http.Re
 		h.Del("Link") // preload scanner finds the same things without the header cost
 	}
 	w.WriteHeader(res.StatusCode)
+	if kind != kindHTML {
+		rc.flush()
+	}
 	// Level 10 is 8% smaller and takes about 0.3 s per MB, which streaming hides
 	// on an ordinary page but not on a 7 MB one.
 	q := 9
@@ -783,7 +816,7 @@ func (p *proxy) streamText(w http.ResponseWriter, rc *countingWriter, r *http.Re
 		onSized: func(u string) { p.sized.Store(u, true) },
 		inline:  !strings.Contains(csp, "'sha256-") && !strings.Contains(csp, "'sha384-") && !strings.Contains(csp, "'sha512-"),
 		onSRI:   func(u string) { p.sri.Store(u, true) },
-		onLang:  func(l string) { p.langs.Store(r.URL.Host, l) },
+		onLang:  func(l string) { p.langs.Store(r.URL.Host, strings.Clone(l[:min(len(l), 32)])) },
 		onLink:  func(string, string) {},
 		onData:  func(s string) string { return string(p.shrinkEmbedded([]byte(s), knowsAVIF(r))) },
 		onHead:  flush, // the browser can start on styles and scripts now
@@ -884,12 +917,19 @@ func copyFlush(w *countingWriter, r io.Reader, flush bool) {
 
 type countingReader struct {
 	r   io.Reader
+	mu  sync.Mutex // a reader in the background may outlive the response
 	n   int64
 	err error // the connection failed before the end
 }
 
+func (c *countingReader) total() int64 { c.mu.Lock(); defer c.mu.Unlock(); return c.n }
+func (c *countingReader) forgive()     { c.mu.Lock(); defer c.mu.Unlock(); c.err = nil }
+func (c *countingReader) failed() bool { c.mu.Lock(); defer c.mu.Unlock(); return c.err != nil }
+
 func (c *countingReader) Read(b []byte) (int, error) {
 	n, err := c.r.Read(b)
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.n += int64(n)
 	if err != nil && err != io.EOF {
 		c.err = err
@@ -899,10 +939,14 @@ func (c *countingReader) Read(b []byte) (int, error) {
 
 type countingWriter struct {
 	http.ResponseWriter
-	n int64
+	n    int64
+	slot *lease
 }
 
 func (c *countingWriter) Write(b []byte) (int, error) {
+	if c.slot != nil {
+		c.slot.release()
+	}
 	n, err := c.ResponseWriter.Write(b)
 	c.n += int64(n)
 	return n, err

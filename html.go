@@ -29,6 +29,7 @@ type htmlRewriter struct {
 	tap      bool                    // silent autoplay waits for a tap
 	styles   bool                    // style attributes are allowed (by CSP)
 	utf8     bool                    // the page's encoding is known to be UTF-8
+	shadow   int                     // depth in template elements, which taptoplay.js can't see into
 	sources  []string                // srcsets of the picture element being read
 	images   int
 	rawText  atom.Atom
@@ -58,7 +59,7 @@ func setAttr(t *html.Token, k, v string) {
 
 func (h *htmlRewriter) resolve(s string) string {
 	s = strings.TrimSpace(s)
-	if s == "" || strings.HasPrefix(s, "data:") || strings.HasPrefix(s, "blob:") {
+	if s == "" || len(s) > 8192 || strings.HasPrefix(s, "data:") || strings.HasPrefix(s, "blob:") {
 		return ""
 	}
 	u, err := h.base.Parse(s)
@@ -112,6 +113,9 @@ func (h *htmlRewriter) token(z *html.Tokenizer, tt html.TokenType, raw []byte) [
 		if n, _ := z.TagName(); len(n) > 2 {
 			a := atom.Lookup(n)
 			h.headDone = a == atom.Head
+			if a == atom.Template && h.shadow > 0 {
+				h.shadow--
+			}
 			if (a == atom.Pre || a == atom.Textarea || a == atom.Code) && h.keepWS > 0 {
 				h.keepWS--
 			}
@@ -136,6 +140,8 @@ func (h *htmlRewriter) start(z *html.Tokenizer, tt html.TokenType, a atom.Atom, 
 	switch a {
 	case atom.Pre, atom.Textarea, atom.Code:
 		h.keepWS++
+	case atom.Template:
+		h.shadow++
 	case atom.Script, atom.Style, atom.Link, atom.Img, atom.Iframe, atom.Video, atom.Base, atom.Audio, atom.Html, atom.Meta, atom.Picture, atom.Source:
 		orig := bytes.Clone(raw) // reading attributes lowercases the buffer
 		t := html.Token{Type: tt, DataAtom: a, Data: a.String()}
@@ -184,7 +190,7 @@ func (h *htmlRewriter) tag(t *html.Token) tagResult {
 			h.onLang(l)
 		}
 	case atom.Base:
-		if v, ok := attr(t, "href"); ok {
+		if v, ok := attr(t, "href"); ok && len(v) < 2048 {
 			if u, err := h.base.Parse(v); err == nil {
 				h.base = u
 			}
@@ -246,7 +252,7 @@ func (h *htmlRewriter) tag(t *html.Token) tagResult {
 		}
 	case atom.Video, atom.Audio:
 		_, auto := attr(t, "autoplay")
-		if _, muted := attr(t, "muted"); auto && muted && h.tap && t.DataAtom == atom.Video {
+		if _, muted := attr(t, "muted"); auto && muted && h.tap && h.shadow == 0 && t.DataAtom == atom.Video {
 			// taptoplay.js takes it from here
 			t.Attr = slices.DeleteFunc(t.Attr, func(a html.Attribute) bool { return a.Key == "autoplay" })
 			setAttr(t, "preload", "none")

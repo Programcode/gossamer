@@ -11,11 +11,14 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"os/exec"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -107,7 +110,7 @@ func TestGzipWithoutBrotli(t *testing.T) {
 	_, get := testProxy(t, func(r *http.Request) *http.Response {
 		return reply(page, "Content-Type", "text/html", "Content-Encoding", "gzip")
 	})
-	if w := get("http://a.test/", "Accept", "text/html", "Accept-Encoding", "gzip, deflate"); w.Body.String() != page {
+	if w := get("http://a.test/", "Accept", "text/html,application/xhtml+xml", "Accept-Encoding", "gzip, deflate"); w.Body.String() != page {
 		t.Errorf("%d of %d bytes", w.Body.Len(), len(page))
 	}
 }
@@ -162,7 +165,7 @@ func (b broken) Read(p []byte) (int, error) {
 }
 
 func TestBrokenTransferLooksBroken(t *testing.T) {
-	for _, typ := range []string{"text/html", "text/javascript", "application/zip", "text/plain"} {
+	for _, typ := range []string{"text/javascript", "application/zip", "text/plain"} {
 		func() {
 			defer func() {
 				if recover() != http.ErrAbortHandler {
@@ -172,8 +175,112 @@ func TestBrokenTransferLooksBroken(t *testing.T) {
 			_, get := testProxy(t, func(r *http.Request) *http.Response {
 				return reply(broken{strings.NewReader(strings.Repeat("x ", 5000))}, "Content-Type", typ)
 			})
-			get("https://a.test/", doc, map[bool]string{true: "document", false: "script"}[typ == "text/html"])
+			get("https://a.test/", doc, "script")
 		}()
+	}
+}
+
+// What browsers forgive, the proxy forgives.
+func TestSloppyServers(t *testing.T) {
+	const page = "<p>cut off here"
+	_, get := testProxy(t, func(r *http.Request) *http.Response {
+		if r.URL.Path == "/a.js" { // the length was wrong, the content is whole
+			return reply(broken{strings.NewReader(gz("let whole = 1; let content = 2; let a = 3; let b = 4; let c = 5; let d = 6"))}, "Content-Type", "text/javascript", "Content-Encoding", "gzip")
+		}
+		return reply(broken{strings.NewReader(page)}, "Content-Type", "text/html")
+	})
+	if s := text(get("https://a.test/", doc, "document")); !strings.HasSuffix(s, page) {
+		t.Errorf("%.80s", s)
+	}
+	if s := text(get("https://a.test/a.js", doc, "script")); !strings.Contains(s, "whole") {
+		t.Errorf("%.80s", s)
+	}
+}
+
+func TestSilentStreamsOpen(t *testing.T) {
+	for _, typ := range []string{"text/event-stream", "application/x-ndjson", "text/plain"} {
+		pr, pw := io.Pipe()
+		p, _ := testProxy(t, func(r *http.Request) *http.Response { return reply(pr, "Content-Type", typ) })
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.URL.Host = "a.test"
+			p.ServeHTTP(w, r)
+		}))
+		req, _ := http.NewRequest("GET", srv.URL, nil)
+		req.Header.Set("Accept-Encoding", "br")
+		time.AfterFunc(3*time.Second, func() { pw.Close() })
+		t0 := time.Now()
+		res, err := http.DefaultClient.Do(req)
+		if err != nil || time.Since(t0) > time.Second {
+			t.Errorf("%s: headers after %v, %v", typ, time.Since(t0), err)
+		}
+		if err == nil {
+			pw.Close()
+			res.Body.Close()
+		}
+		srv.Close()
+	}
+}
+
+// Phones that stop reading must not hold up the others.
+func TestSlowReadersDontBlock(t *testing.T) {
+	big := gz(strings.Repeat("0123456789", 400<<10))
+	p, get := testProxy(t, func(r *http.Request) *http.Response {
+		return reply(big, "Content-Type", "text/plain", "Content-Encoding", "gzip")
+	})
+	for range cap(p.big) {
+		stuck := make(chan struct{})
+		go func() {
+			r := httptest.NewRequest("GET", "https://a.test/", nil)
+			r.Header.Set("Accept-Encoding", "br")
+			p.ServeHTTP(&stalled{httptest.NewRecorder(), stuck}, r)
+		}()
+		<-stuck
+	}
+	done := make(chan bool)
+	go func() { get("https://a.test/other"); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("blocked")
+	}
+}
+
+type stalled struct {
+	*httptest.ResponseRecorder
+	reached chan struct{}
+}
+
+func (s *stalled) Write(b []byte) (int, error) { close(s.reached); select {} }
+
+func TestDeviceThatHungUp(t *testing.T) {
+	if deviceOf(gone{}) != "" {
+		t.Error("named")
+	}
+}
+
+type gone struct{ net.Conn }
+
+func (gone) RemoteAddr() net.Addr { return nil }
+
+func TestEvictedClipsAreFreed(t *testing.T) {
+	p, _ := testProxy(t, nil)
+	freed := make(chan bool, 20)
+	for i := range 20 {
+		e := p.clips.start(strconv.Itoa(i), true, func(e *clip) { e.body = make([]byte, 20<<20) })
+		runtime.SetFinalizer(e, func(*clip) { freed <- true })
+		<-e.done
+	}
+	n := 0
+	for range 50 {
+		runtime.GC()
+		time.Sleep(20 * time.Millisecond)
+		for len(freed) > 0 {
+			<-freed
+			n++
+		}
+	}
+	if n < 13 {
+		t.Errorf("%d of 20 freed", n)
 	}
 }
 
@@ -341,7 +448,7 @@ func TestBombs(t *testing.T) {
 	bw := brotli.NewWriter(&br)
 	bw.Write(make([]byte, 80<<20))
 	bw.Close()
-	l := lease{c: make(chan struct{}, 1)}
+	l := lease{c: make(chan struct{}, 1), ctx: t.Context()}
 	if _, err := inflate(br.Bytes(), "br", 4*maxText, &l); err != errTooLarge || !l.held {
 		t.Error("inflated", err)
 	}

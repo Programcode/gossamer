@@ -39,6 +39,8 @@ type clips struct {
 	mu     sync.Mutex
 	m      map[string]*clip
 	segs   map[string]segment
+	plain  memory[time.Time] // clips sent as they are, so later ranges must match
+	loads  chan struct{}     // downloads in memory
 	slots  chan struct{}
 	late   atomic.Int32 // deadlines missed in a row
 	resume atomic.Int64
@@ -54,7 +56,7 @@ type clip struct {
 	before  int64
 	ok      bool
 	counted sync.Once
-	skipped atomic.Bool // the original went out, so later ranges must match it
+	expiry  *time.Timer
 }
 
 // Finished clips stay in memory for a while, up to this much.
@@ -84,7 +86,7 @@ func isVideo(b []byte) bool {
 
 func newClips(p *proxy) *clips {
 	f, _ := exec.LookPath("ffmpeg")
-	return &clips{p: p, ffmpeg: f, m: map[string]*clip{}, segs: map[string]segment{}, slots: make(chan struct{}, 2)}
+	return &clips{p: p, ffmpeg: f, m: map[string]*clip{}, segs: map[string]segment{}, slots: make(chan struct{}, 2), loads: make(chan struct{}, 6)}
 }
 
 // start returns the clip for key, running load once however many ask. On a
@@ -99,18 +101,18 @@ func (c *clips) start(key string, needed bool, load func(*clip)) *clip {
 		}
 		e = &clip{done: make(chan struct{}), at: time.Now()}
 		c.m[key] = e
+		e.expiry = time.AfterFunc(clipTTL, func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			delete(c.m, key) // tidy stops the timer, so this is still the same clip
+		})
 		go func() {
+			c.loads <- struct{}{}
 			load(e)
+			<-c.loads
 			close(e.done)
 			c.tidy()
 		}()
-		time.AfterFunc(clipTTL, func() {
-			c.mu.Lock()
-			defer c.mu.Unlock()
-			if c.m[key] == e {
-				delete(c.m, key)
-			}
-		})
 	}
 	return e
 }
@@ -136,6 +138,7 @@ func (c *clips) tidy() {
 		if total <= maxClips {
 			return
 		}
+		c.m[oldest].expiry.Stop()
 		delete(c.m, oldest)
 	}
 }
@@ -174,6 +177,10 @@ func (c *clips) wants(r *http.Request, cfg *Config) bool {
 // serve answers a <video src>. False means: proxy it as it is.
 func (c *clips) serve(w http.ResponseWriter, r *http.Request, cfg *Config) bool {
 	av1 := strings.Contains(r.UserAgent(), "Chrome/") || strings.Contains(r.UserAgent(), "Firefox/")
+	id := who(r) + r.URL.String()
+	if at, ok := c.plain.Load(id); ok && time.Since(at) < clipTTL {
+		return false
+	}
 	o := r.Clone(r.Context()) // the request may be over before the clip is
 	e := c.start("clip|"+who(r)+r.URL.String()+"|"+strconv.Itoa(cfg.VideoHeight)+strconv.FormatBool(av1), false, func(e *clip) {
 		b, h := c.fetch(o, o.URL.String(), cfg)
@@ -190,13 +197,11 @@ func (c *clips) serve(w http.ResponseWriter, r *http.Request, cfg *Config) bool 
 			e.body, e.typ = out.body, "video/mp4"
 		}
 	})
-	if e != nil && e.skipped.Load() || !c.wait(r.Context(), e) {
+	if !c.wait(r.Context(), e) {
 		if r.Context().Err() != nil {
 			return true
 		}
-		if e != nil {
-			e.skipped.Store(true)
-		}
+		c.plain.Store(id, time.Now())
 		return false
 	}
 	c.send(w, r, e)
@@ -270,7 +275,7 @@ var (
 // playlist itself stays as it is; pieces shrink when, and only if, they are watched.
 func (c *clips) observe(base *url.URL, playlist []byte) {
 	s := string(playlist)
-	if c.ffmpeg == "" || !strings.Contains(s, "#EXTINF") || strings.Contains(s, "#EXT-X-KEY") || strings.Contains(s, "BYTERANGE") {
+	if c.ffmpeg == "" || len(base.Path)+len(base.RawQuery) > 2048 || !strings.Contains(s, "#EXTINF") || strings.Contains(s, "#EXT-X-KEY") || strings.Contains(s, "BYTERANGE") {
 		return
 	}
 	abs := func(p string) string {

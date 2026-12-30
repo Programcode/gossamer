@@ -16,7 +16,7 @@ import (
 func rewrite(t *testing.T, in string) string {
 	t.Helper()
 	u, _ := url.Parse("https://example.com/a/b")
-	h := &htmlRewriter{base: u, lazy: true, inline: true, styles: true, onLink: func(string, string) {}, onSRI: func(string) {}}
+	h := &htmlRewriter{base: u, lazy: true, inline: true, styles: true, tap: true, onLink: func(string, string) {}, onSRI: func(string) {}}
 	var w bytes.Buffer
 	if err := h.run(strings.NewReader(in), &w); err != nil {
 		t.Fatal(err)
@@ -38,6 +38,7 @@ func TestHTMLKeepsWhatMatters(t *testing.T) {
 		`<img src=a.png><p>unclosed`,
 		`<iframe src="/sso"></iframe><iframe src="/sso" height="300" style="display: none"></iframe>`,
 		`<audio src=a.mp3></audio><video src=a.mp4 poster=p.jpg></video>`,
+		`<div><template shadowrootmode="open"><video autoplay muted src="a.mp4"></video></template></div>`,
 		"<!--qv q:id=5 q:sref=3 q:key=abc-->x<!--/qv-->",
 		`<img loading="lazy" width="4" height="3" src="a" alt="&laquo;">`, // the encoding isn't known here
 	} {
@@ -173,6 +174,7 @@ func TestMinify(t *testing.T) {
 func TestStayFresh(t *testing.T) {
 	for _, c := range []struct{ cc, age, path, want string }{
 		{"max-age=600", "590", "/a.png", "max-age=600"},
+		{"max-age=60", "", "/avatar/d41d8cd98f00b204e9800998ecf8427e/me.png", "max-age=60"},
 		{"max-age=60", "", "/css/theme-homepage.css", "max-age=60"},
 		{"max-age=5", "", "/cameras/12345678/latest.jpg", "max-age=5"},
 		{"public, max-age=86400", "100", "/a.png", "max-age=86300"},

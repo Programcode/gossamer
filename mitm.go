@@ -146,7 +146,11 @@ func (i *interceptor) handle(c net.Conn, addr string) {
 // deviceOf names the client. In the tunnel a device has an IPv4 and an IPv6
 // address, which end in the same number.
 func deviceOf(c net.Conn) string {
-	h, _, _ := net.SplitHostPort(c.RemoteAddr().String())
+	a := c.RemoteAddr()
+	if a == nil { // the tunnel's connections lose theirs when the phone hangs up
+		return ""
+	}
+	h, _, _ := net.SplitHostPort(a.String())
 	if n, ok := strings.CutPrefix(h, "fd77::"); ok {
 		v, _ := strconv.ParseUint(n, 16, 8)
 		return "10.77.0." + strconv.Itoa(int(v))

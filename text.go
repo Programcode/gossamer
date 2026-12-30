@@ -103,7 +103,7 @@ func minifyText(k textKind, b []byte) []byte {
 	var out []byte
 	switch k {
 	case kindJS, kindCSS:
-		if !unminified(b) {
+		if len(b) > 4<<20 || !unminified(b) { // parsing takes fifty times the size in memory
 			return b
 		}
 		out = minifyCode(k, b)
@@ -196,7 +196,7 @@ func brotliBytes(b []byte, quality int, text bool) []byte {
 	bw := newBrotli(&w, quality, lgwin, text, len(b))
 	bw.Write(b)
 	bw.Close()
-	return w.Bytes()
+	return bytes.Clone(w.Bytes()) // without the spare room
 }
 
 // quickQuality is what a waiting client gets. Level 10 is 5% smaller than 9 but

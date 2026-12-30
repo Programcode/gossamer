@@ -9,26 +9,33 @@
   const silent = v => v.muted || v.defaultMuted || !v.volume
   // Cameras and calls have a stream. A video outside the page is a texture for a canvas.
   const idle = v => video(v) && !allowed.has(v) && silent(v) && !v.srcObject && v.isConnected
-  const held = v => idle(v) && !navigator.userActivation?.isActive // the page may be passing on somebody's tap
+  // The page may be passing on somebody's tap, from a play button of its own.
+  // Each tap is good for one clip, so that "Accept cookies" doesn't start them all.
+  let tap = -1e9
+  const tapped = () => performance.now() - tap < 5000
+  const held = v => idle(v) && !tapped()
   const file = v => {
     const s = v.getAttribute('src') || v.querySelector('source')?.getAttribute('src')
     try { const u = new URL(s, document.baseURI); return s && u.protocol === 'https:' && /\.(mp4|m4v|mov|webm)$/i.test(u.pathname) ? u.href : '' } catch { return '' }
   }
   const hold = v => {
     v.preload = 'none'
+    // A player that moves on to another clip needs another picture.
+    if (v.poster.includes('/.gossamer-poster?') && !v.poster.endsWith(encodeURIComponent(file(v)))) v.removeAttribute('poster')
     if (v.hasAttribute('autoplay') || v.dataset.gossamer === 'auto') stripped.add(v)
     v.removeAttribute('autoplay')
     if (!v.poster && file(v)) near.observe(v)
     if (known.has(v)) return
     known.add(v)
+    if (v.controls) return delete v.dataset.gossamer
     v.dataset.gossamer = 'tap'
-    if (v.controls) return
     const pip = v.disablePictureInPicture
     v.setAttribute('controlslist', 'nodownload nofullscreen noremoteplayback noplaybackrate')
     v.controls = v.disablePictureInPicture = true
     undo.set(v, () => { undo.delete(v); v.controls = false; v.disablePictureInPicture = pip; v.removeAttribute('controlslist'); delete v.dataset.gossamer })
+    v.addEventListener('playing', () => undo.get(v)?.(), { once: true })
   }
-  const undo = new Map
+  const undo = new WeakMap
   // Without a picture of its own the clip would be a hole, so ask for its first
   // frame once it is about to scroll into view.
   const near = new IntersectionObserver(l => {
@@ -54,18 +61,22 @@
       hold(this)
       return Promise.reject(new DOMException('play() failed because the user didn\'t interact with the document first.', 'NotAllowedError'))
     }
-    if (video(this)) release(this)
+    if (video(this) && !allowed.has(this) && (known.has(this) || tapped())) { release(this); tap = -1e9 }
     return play.call(this)
   }
   // A MediaSource player downloads as soon as it is attached, playing or not.
   Object.defineProperty(M, 'src', { ...srcOf, get() { return waiting.get(this) ?? srcOf.get.call(this) }, set(s) {
     waiting.delete(this)
-    if (!String(s).startsWith('blob:') || !held(this)) return srcOf.set.call(this, s)
+    if (!String(s).startsWith('blob:') || !held(this) || this.getRootNode() !== document) return srcOf.set.call(this, s)
     waiting.set(this, String(s))
     hold(this)
     // Its picture may still be on the way. If none comes, let the clip load, but not play.
-    setTimeout(() => { if (!this.poster && waiting.has(this)) { waiting.delete(this); srcOf.set.call(this, s) } }, 1500)
+    setTimeout(() => { if (!this.poster && waiting.get(this) === String(s)) { waiting.delete(this); srcOf.set.call(this, s) } }, 1500)
   } })
+  M.removeAttribute = function (k) {
+    if (String(k).toLowerCase() === 'src') waiting.delete(this)
+    return Element.prototype.removeAttribute.call(this, k)
+  }
   Object.defineProperty(M, 'autoplay', { ...auto, set(on) { on && held(this) ? hold(this) : auto.set.call(this, on) } })
   if (stream) Object.defineProperty(M, 'srcObject', { ...stream, set(s) {
     if (s && video(this)) {
@@ -81,25 +92,29 @@
   }).observe(document, { childList: true, subtree: true })
   // A tap counts for the clip under the finger, even when the page has laid
   // something over it. Buttons and links on top do what they are for.
+  const under = (root, x, y, seen = new Set) => seen.has(root) ? [] : (seen.add(root), root.elementsFromPoint(x, y).flatMap(n => n.shadowRoot ? [...under(n.shadowRoot, x, y, seen), n] : [n]))
   const clipAt = (e, x, y) => {
     const path = e.composedPath()
     if (!e.isTrusted || !video(path[0]) && path.some(n => n.matches?.('a[href],button,input,select,textarea,label,summary,[role=button],[role=link]'))) return
-    return document.elementsFromPoint(x, y).find(v => video(v) && known.has(v) && !allowed.has(v))
+    return under(document, x, y).find(v => video(v) && known.has(v) && !allowed.has(v))
   }
   addEventListener('click', e => {
     const v = clipAt(e, e.clientX, e.clientY)
+    if (e.isTrusted) tap = performance.now()
     if (!v) return
     if (e.target === v) e.preventDefault()
     release(v)
     setTimeout(() => { if (v.paused) play.call(v).catch(() => {}) }) // unless the page's own handler did
   }, true)
+  addEventListener('keydown', e => { if (e.isTrusted) tap = performance.now() }, true)
   // The browser's own video controls keep a finger's click to themselves, so watch for the finger.
   let down
   addEventListener('touchstart', e => { const t = e.touches[0]; down = e.touches.length === 1 && [t.clientX, t.clientY, e.timeStamp] }, { capture: true, passive: true })
   addEventListener('touchend', e => {
     const t = e.changedTouches[0]
-    if (!down || !video(e.target) || e.timeStamp - down[2] > 600 || Math.hypot(t.clientX - down[0], t.clientY - down[1]) > 12) return
-    const v = clipAt(e, t.clientX, t.clientY)
+    if (!down || e.timeStamp - down[2] > 600 || Math.hypot(t.clientX - down[0], t.clientY - down[1]) > 12) return
+    if (e.isTrusted) tap = performance.now()
+    const v = video(e.composedPath()[0]) && clipAt(e, t.clientX, t.clientY)
     if (!v) return
     e.preventDefault()
     e.stopImmediatePropagation()

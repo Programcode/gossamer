@@ -74,7 +74,7 @@ Gossamer decrypts your traffic in order to shrink it. That makes the server as s
 
 - The data folder (`~/.config/gossamer`, or `/data` in Docker) holds the private key of the certificate your phone trusts. Anyone who has it can read that phone's traffic. Files are readable by your user only; keep it that way, and out of shared backups.
 - The dashboard shows a QR code with the phone's private key. It listens on localhost. Devices in the tunnel can see the statistics and the certificate, never the keys or settings.
-- Connections to sites are verified as usual, and pages can't use the proxy to reach services on the server. If your own devices should, for example because your NAS runs there too, set `allow_server`.
+- Connections to sites are verified as usual, and pages can't use the proxy to reach services on the server. If your own devices should, for example because your NAS runs there too, set `allow_server`. Inside Docker, Gossamer can't know the server's address on your network, so services there stay reachable, as they are for anything else in your home.
 - Found a hole? Please report it privately, under Security → Report a vulnerability on GitHub.
 - Add banks and anything else you would rather keep end to end to `bypass` in `config.json`.
 
@@ -95,7 +95,7 @@ The dashboard covers the common ones. `config.json` in the data folder has the r
 
 - Browsers gain the most. Most Android apps don't accept user-installed certificates, and some iOS apps pin their own, so their traffic passes through as it is.
 - Re-encoding video is the expensive part. A machine that can't keep up stops trying for ten minutes and sends originals.
-- Pictures that a script loads before it knows their place, and most pictures on iPhones, are fitted to the screen's width. A script that cuts one up by pixels can go wrong.
+- Pictures that a script loads on its own, and most pictures on iPhones, are fitted to the screen's width. A script that cuts one up by pixels can go wrong, and one that adds a `srcset` without a width may show the picture a little smaller.
 - Clips with sound are never held back, and a clip that lies under a link can't be tapped, because the link wins.
 - Some sites distrust connections that don't come straight from a browser.
 

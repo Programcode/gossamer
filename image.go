@@ -67,6 +67,9 @@ func pixelCount(b []byte, f imageFormat) int {
 				i++
 				continue
 			}
+			if m == 1 || m >= 0xd0 && m <= 0xd9 { // markers without a length don't belong here
+				return unknown
+			}
 			i += 2 + int(binary.BigEndian.Uint16(b[i+2:]))
 		}
 	case formatWebP:
@@ -203,7 +206,16 @@ var bigPicture = make(chan struct{}, 1)
 
 func bigImage(b []byte) bool {
 	f, animated := sniffImage(b)
-	return f != formatUnknown && (animated || pixelCount(b, f) > bigPixels)
+	if f == formatUnknown {
+		return false
+	}
+	n := pixelCount(b, f)
+	if animated && f == formatGIF {
+		n *= gifFrames(b)
+	} else if animated {
+		n *= bytes.Count(b, []byte("ANMF")) + 1
+	}
+	return n > bigPixels
 }
 
 // optimizeImage returns nil when the original is already the better file.

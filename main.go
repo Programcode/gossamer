@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"runtime/pprof"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -48,6 +50,9 @@ func own(a netip.Addr) bool {
 				ownAddrs.m[p.Addr().Unmap()] = true
 			}
 		}
+		if _, err := os.Stat("/.dockerenv"); err == nil {
+			ownAddrs.m[gateway()] = true // the machine around the container
+		}
 	}
 	return ownAddrs.m[a]
 }
@@ -56,6 +61,19 @@ func own(a netip.Addr) bool {
 func forbidden(a netip.Addr) bool {
 	a = a.Unmap().WithZone("")
 	return a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || a.IsMulticast() || !allowServer.Load() && own(a)
+}
+
+// gateway reads the default route.
+func gateway() netip.Addr {
+	b, _ := os.ReadFile("/proc/net/route")
+	for l := range strings.Lines(string(b)) {
+		if f := strings.Fields(l); len(f) > 2 && f[1] == "00000000" {
+			if v, err := strconv.ParseUint(f[2], 16, 32); err == nil {
+				return netip.AddrFrom4([4]byte{byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24)})
+			}
+		}
+	}
+	return netip.Addr{}
 }
 
 func newDialer() *net.Dialer {

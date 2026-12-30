@@ -105,6 +105,9 @@ func (c *cache) put(k cacheKey, r result) {
 	}
 }
 
+// busy marks an answer that was given up on and must not be remembered.
+const busy = "busy"
+
 // do runs fn once per key however many requests want the answer.
 func (c *cache) do(k cacheKey, fn func() result) result {
 	if r, ok := c.get(k); ok {
@@ -114,6 +117,9 @@ func (c *cache) do(k cacheKey, fn func() result) result {
 	if w, ok := c.calls[k]; ok {
 		c.mu.Unlock()
 		<-w.done
+		if w.r.enc == busy {
+			return result{}
+		}
 		return w.r
 	}
 	w := &call{done: make(chan struct{})}
@@ -126,6 +132,9 @@ func (c *cache) do(k cacheKey, fn func() result) result {
 		close(w.done)
 	}()
 	w.r = fn()
+	if w.r.enc == busy {
+		return result{}
+	}
 	c.put(k, w.r)
 	return w.r
 }
