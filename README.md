@@ -44,12 +44,11 @@ It tries hard not to break pages. One small script is added, for tap to play, an
 With Docker, on x86 or ARM such as a Raspberry Pi:
 
 ```sh
-docker build -t gossamer .
 docker run -d --name gossamer --restart unless-stopped \
-  -p 51820:51820/udp -p 127.0.0.1:8088:8088 -v gossamer:/data gossamer
+  -p 51820:51820/udp -p 127.0.0.1:8088:8088 -v gossamer:/data ghcr.io/programcode/gossamer
 ```
 
-The build compiles its codecs, which takes about four minutes on a PC and half an hour on a Raspberry Pi 5 with 2 GB to spare.
+To build the image yourself, run `docker build -t gossamer .` first. It compiles the codecs, which takes about four minutes on a PC and half an hour on a Raspberry Pi 5 with 2 GB to spare.
 
 From source, with Go 1.26, CMake, Ninja, NASM and a C++ compiler:
 
