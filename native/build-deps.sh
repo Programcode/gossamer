@@ -40,7 +40,7 @@ for p in "${pids[@]}"; do wait "$p"; done
 build avif -DAVIF_CODEC_AOM=SYSTEM -DAVIF_CODEC_SVT=SYSTEM -DAVIF_LIBYUV=SYSTEM -DAVIF_BUILD_APPS="${APPS:-OFF}" -DAVIF_BUILD_TESTS=OFF -DAVIF_LIBSHARPYUV=SYSTEM -DAVIF_ZLIBPNG=SYSTEM -DAVIF_JPEG=SYSTEM
 # HarfBuzz lists its subsetter's sources in one file. Compiled as one, it needs more
 # than 2 GB of memory; one by one, a third of that.
-mkdir -p "$SRC/o" && cd "$SRC/o"
+rm -rf "${SRC:?}/o" && mkdir -p "$SRC/o" && cd "$SRC/o"
 { sed -n 's/^#include "\(.*\.cc\)"$/harfbuzz\/src \1/p' "$SRC/harfbuzz/src/harfbuzz-subset.cc"
   printf 'woff2/src %s.cc\n' font glyph normalize table_tags transform variable_length woff2_common woff2_dec woff2_enc woff2_out
 } | xargs -P "${JOBS:-2}" -L 1 sh -c 'exec c++ -O2 -fPIC -std=c++17 -w -DHB_NO_MMAP -include cstdint -I"$0/include" -I"$1/woff2/include" -c "$1/$2/$3" -o "$(echo "$2/$3" | tr / _).o"' "$OUT" "$SRC"

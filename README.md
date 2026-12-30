@@ -49,6 +49,8 @@ docker run -d --name gossamer --restart unless-stopped \
   -p 51820:51820/udp -p 127.0.0.1:8088:8088 -v gossamer:/data gossamer
 ```
 
+The build compiles its codecs, which takes about four minutes on a PC and half an hour on a Raspberry Pi 5 with 2 GB to spare.
+
 From source, with Go 1.26, CMake, Ninja, NASM and a C++ compiler:
 
 ```sh
