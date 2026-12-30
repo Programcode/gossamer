@@ -1,0 +1,7 @@
+native/src/
+native/out/
+/gossamer
+/bench/corpus/
+/bench/out/
+node_modules/
+/bench/extra/

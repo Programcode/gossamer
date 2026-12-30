@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gossamer</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f5,#111615);--ink:light-dark(#16211e,#e4ebe8);--dim:light-dark(#5d6b66,#8b9a95);--line:light-dark(#d5dcd9,#28312e);--web:light-dark(#0c7c66,#46c9a8);--was:light-dark(#d9e0dd,#26302d)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:46rem;margin:0 auto;padding:clamp(1.5rem,6vw,4.5rem) 1.25rem}
+#big{font-size:clamp(3.2rem,16vw,7rem);line-height:.95;letter-spacing:-.05em;font-weight:650}
+#sum{color:var(--dim);margin:.75rem 0 0;max-width:34rem}
+.rows{margin:2.5rem 0;display:grid;gap:.85rem}
+.row{display:grid;grid-template-columns:6.5rem 1fr 10.5rem;gap:1rem;align-items:center}
+.row span:last-child{text-align:right;color:var(--dim);font-size:.9rem;white-space:nowrap}
+.bar{height:.9rem;background:var(--was);border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--web);border-radius:3px 0 0 3px;min-width:2px}
+section{border-top:1px solid var(--line);padding:1.75rem 0}
+label{display:flex;justify-content:space-between;align-items:center;gap:1.5rem;padding:.6rem 0;min-height:44px}
+label small{display:block;color:var(--dim)}
+input[type=range]{width:min(12rem,40vw);accent-color:var(--web)}
+input[type=checkbox]{width:1.35rem;height:1.35rem;accent-color:var(--web);flex:none}
+select,button,a.button{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:.5rem .9rem;text-decoration:none;cursor:pointer;display:inline-block}
+button:hover,a.button:hover{border-color:var(--web)}
+:focus-visible{outline:2px solid var(--web);outline-offset:2px}
+#qr{display:block;width:min(100%,20rem);border-radius:6px;background:#fff;margin-top:1rem}
+.act{display:flex;gap:.75rem;flex-wrap:wrap}
+[hidden]{display:none!important}
+@media(max-width:30rem){.row{grid-template-columns:5rem 1fr;gap:.25rem .75rem}.row span:last-child{grid-column:2;text-align:left}}
+</style>
+<main>
+  <div id="big">0 MB</div>
+  <p id="sum"></p>
+  <div class="rows" id="rows"></div>
+  <section id="connect">
+    <div class="act">
+      <button id="showqr" hidden aria-expanded="false" aria-controls="add">Connect a phone</button>
+      <a class="button" href="/gossamer.crt">Certificate</a>
+      <button id="reset" hidden>Reset counters</button>
+    </div>
+    <div id="add" hidden>
+      <label><span>Device<small>Every phone needs a number of its own.</small></span><select id="device"></select></label>
+      <img id="qr" alt="WireGuard QR code. It contains this phone's private key.">
+    </div>
+    <p id="hint" hidden></p>
+  </section>
+  <section id="settings" hidden>
+    <label><span>Image quality <output id="qv"></output><small>36 looks sharp on a phone. 60 is hard to tell from the original.</small></span><input type="range" min="20" max="80" step="1" data-k="image_quality"></label>
+    <label><span>Largest video</span><select data-k="video_height"><option value="240">240p<option value="360">360p<option value="480">480p<option value="720">720p<option value="0">Original</select></label>
+    <label><span>Tap to play silent clips<small>They show a still picture until you tap them.</small></span><input type="checkbox" data-k="tap_to_play"></label>
+    <label><span>Block ads and trackers</span><input type="checkbox" data-k="block_ads"></label>
+    <label><span>Fetch page resources ahead<small>Faster pages, more traffic on your home connection.</small></span><input type="checkbox" data-k="prefetch"></label>
+    <label><span>Load images as you scroll to them</span><input type="checkbox" data-k="lazy_load"></label>
+    <label><span>Ask sites for their light version</span><input type="checkbox" data-k="save_data"></label>
+    <label><span>Offline mode and web push<small>Sites download themselves a second time to offer these.</small></span><input type="checkbox" data-k="offline"></label>
+    <label><span>Maximum text compression<small>About 7% smaller scripts, but large pages take seconds longer.</small></span><input type="checkbox" data-k="max_compression"></label>
+    <label><span>Drop the error pages behind missing pictures and scripts</span><input type="checkbox" data-k="clear_errors"></label>
+  </section>
+</main>
+<script>
+const $=s=>document.querySelector(s),fmt=b=>b<1e3?b+' B':b<1e6?(b/1e3).toFixed(0)+' KB':b<1e9?(b/1e6).toFixed(1)+' MB':(b/1e9).toFixed(2)+' GB'
+const inputs=[...document.querySelectorAll('[data-k]')]
+let first=true
+function show(s){
+  const c=Object.entries(s.stats.categories).filter(([k,v])=>v.before>0).sort((a,b)=>b[1].before-a[1].before)
+  const before=c.reduce((n,[,v])=>n+v.before,0),after=c.reduce((n,[,v])=>n+v.after,0),max=Math.max(1,...c.map(([,v])=>v.before))
+  $('#big').textContent=fmt(Math.max(0,before-after))
+  $('#sum').textContent=before?`saved so far. ${fmt(before)} of web pages arrived as ${fmt(after)}, and ${s.stats.blocked.toLocaleString()} ad and tracker requests never left.`:'saved so far. Connect a device and open a page.'
+  $('#rows').replaceChildren(...c.map(([k,v])=>{
+    const r=document.createElement('div');r.className='row'
+    const n=document.createElement('span');n.textContent=k[0].toUpperCase()+k.slice(1)
+    const b=document.createElement('div');b.className='bar';b.style.width=Math.max(2,100*v.before/max)+'%'
+    const i=document.createElement('i');i.style.width=Math.min(100,100*v.after/v.before)+'%';b.append(i)
+    const t=document.createElement('span');t.textContent=fmt(v.before)+' → '+fmt(v.after)
+    r.append(n,b,t);return r}))
+  $('#settings').hidden=$('#reset').hidden=!s.admin
+  $('#showqr').hidden=!s.devices
+  if($('#device').length!=(s.devices||0))$('#device').replaceChildren(...Array.from({length:s.devices},(_,i)=>new Option(i+1)))
+  $('#hint').hidden=s.trusted
+  $('#hint').textContent='No device has accepted the certificate yet. Download it on the phone and install it as a CA certificate in the security settings.'
+  if(first&&s.admin){first=false;for(const e of inputs){const v=s.config[e.dataset.k];e.type==='checkbox'?e.checked=v:e.value=v}$('#qv').value=s.config.image_quality}
+}
+const load=()=>fetch('/state').then(r=>r.json()).then(show).catch(()=>{})
+const post=(u,b)=>fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})}).then(r=>r.json()).then(show)
+for(const e of inputs){e.addEventListener('change',()=>post('/config',{[e.dataset.k]:e.type==='checkbox'?e.checked:+e.value}));if(e.type==='range')e.addEventListener('input',()=>$('#qv').value=e.value)}
+$('#reset').onclick=()=>post('/reset')
+const code=()=>$('#qr').src='/wireguard.png?device='+$('#device').value
+$('#device').onchange=code
+$('#showqr').onclick=()=>{const a=$('#add'),open=a.hidden;if(open)code();a.hidden=!open;$('#showqr').setAttribute('aria-expanded',open)}
+load();setInterval(()=>document.hidden||load(),3000)
+</script>

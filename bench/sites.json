@@ -1,0 +1,13 @@
+{
+  "nytimes": "https://www.nytimes.com/",
+  "guardian": "https://www.theguardian.com/international",
+  "bbc": "https://www.bbc.com/news",
+  "cnn": "https://edition.cnn.com/",
+  "verge": "https://www.theverge.com/",
+  "wikipedia": "https://en.wikipedia.org/wiki/Spider_web",
+  "github": "https://github.com/mitmproxy/mitmproxy",
+  "natgeo": "https://www.nationalgeographic.com/animals",
+  "ign": "https://www.ign.com/",
+  "wired": "https://www.wired.com/",
+  "apnews": "https://apnews.com/"
+}
