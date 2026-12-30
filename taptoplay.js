@@ -11,8 +11,9 @@
   const idle = v => video(v) && !allowed.has(v) && silent(v) && !v.srcObject && v.isConnected
   // The page may be passing on somebody's tap, from a play button of its own.
   // Each tap is good for one clip, so that "Accept cookies" doesn't start them all.
-  let tap = -1e9
-  const tapped = () => performance.now() - tap < 5000
+  let spent = -1e9
+  const spend = () => { spent = performance.now() }
+  const tapped = () => navigator.userActivation?.isActive && performance.now() - spent > 5000
   const held = v => idle(v) && !tapped()
   const file = v => {
     const s = v.getAttribute('src') || v.querySelector('source')?.getAttribute('src')
@@ -36,6 +37,7 @@
     v.addEventListener('playing', () => undo.get(v)?.(), { once: true })
   }
   const undo = new WeakMap
+  const start = v => { if (!tapped()) return hold(v), false; allowed.add(v); spend(); return true }
   // Without a picture of its own the clip would be a hole, so ask for its first
   // frame once it is about to scroll into view.
   const near = new IntersectionObserver(l => {
@@ -61,7 +63,10 @@
       hold(this)
       return Promise.reject(new DOMException('play() failed because the user didn\'t interact with the document first.', 'NotAllowedError'))
     }
-    if (video(this) && !allowed.has(this) && (known.has(this) || tapped())) { release(this); tap = -1e9 }
+    if (video(this) && !allowed.has(this) && (known.has(this) || tapped() || !this.isConnected)) {
+      if (idle(this)) spend()
+      release(this)
+    }
     return play.call(this)
   }
   // A MediaSource player downloads as soon as it is attached, playing or not.
@@ -77,7 +82,7 @@
     if (String(k).toLowerCase() === 'src') waiting.delete(this)
     return Element.prototype.removeAttribute.call(this, k)
   }
-  Object.defineProperty(M, 'autoplay', { ...auto, set(on) { on && held(this) ? hold(this) : auto.set.call(this, on) } })
+  Object.defineProperty(M, 'autoplay', { ...auto, set(on) { if (!on || !idle(this) || start(this)) auto.set.call(this, on) } })
   if (stream) Object.defineProperty(M, 'srcObject', { ...stream, set(s) {
     if (s && video(this)) {
       allowed.add(this)
@@ -88,7 +93,7 @@
   addEventListener('playing', e => { if (video(e.target)) { allowed.add(e.target); undo.get(e.target)?.() } }, true)
   new MutationObserver(l => {
     for (const m of l) for (const n of m.addedNodes) if (n.nodeType === 1)
-      for (const v of video(n) ? [n] : n.getElementsByTagName('video')) if (v.dataset.gossamer === 'auto' ? idle(v) : v.autoplay && held(v)) hold(v)
+      for (const v of video(n) ? [n] : n.getElementsByTagName('video')) if (v.dataset.gossamer === 'auto') { if (idle(v)) hold(v) } else if (v.autoplay && idle(v)) start(v)
   }).observe(document, { childList: true, subtree: true })
   // A tap counts for the clip under the finger, even when the page has laid
   // something over it. Buttons and links on top do what they are for.
@@ -100,25 +105,25 @@
   }
   addEventListener('click', e => {
     const v = clipAt(e, e.clientX, e.clientY)
-    if (e.isTrusted) tap = performance.now()
     if (!v) return
     if (e.target === v) e.preventDefault()
     release(v)
+    spend()
     setTimeout(() => { if (v.paused) play.call(v).catch(() => {}) }) // unless the page's own handler did
   }, true)
-  addEventListener('keydown', e => { if (e.isTrusted) tap = performance.now() }, true)
+  for (const k of ['pointerup', 'keydown']) addEventListener(k, e => { if (e.isTrusted) spent = -1e9 }, true)
   // The browser's own video controls keep a finger's click to themselves, so watch for the finger.
   let down
   addEventListener('touchstart', e => { const t = e.touches[0]; down = e.touches.length === 1 && [t.clientX, t.clientY, e.timeStamp] }, { capture: true, passive: true })
   addEventListener('touchend', e => {
     const t = e.changedTouches[0]
     if (!down || e.timeStamp - down[2] > 600 || Math.hypot(t.clientX - down[0], t.clientY - down[1]) > 12) return
-    if (e.isTrusted) tap = performance.now()
     const v = video(e.composedPath()[0]) && clipAt(e, t.clientX, t.clientY)
     if (!v) return
     e.preventDefault()
     e.stopImmediatePropagation()
     release(v)
+    spend()
     play.call(v).catch(() => {})
   }, { capture: true, passive: false })
 })()

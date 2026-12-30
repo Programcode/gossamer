@@ -33,8 +33,10 @@ $('mse').src = URL.createObjectURL(ms); $('mse').play().catch(e => refused += e.
 const v = document.createElement('video'); v.id = 'dom'; v.muted = true; v.style = '${box}760px'; v.setAttribute('autoplay', ''); v.src = '/clip.mp4?d'; document.body.append(v)
 const source = u => { const m = new MediaSource; m.onsourceopen = () => window.opened = u; return URL.createObjectURL(m) }
 $('swap').src = source(1); setTimeout(() => $('swap').src = source(2), 300)
-window.accepted = 0; $('accept').onclick = () => accepted++
-$('play').onclick = () => setTimeout(() => $('button').play().catch(e => refused = e.name))
+window.accepted = 0; $('accept').onclick = () => { // a consent button after which the page brings its clips
+  accepted++; for (const i of [1, 2, 3, 4]) { const v = document.createElement('video'); v.className = 'late'; v.muted = v.autoplay = true; v.style = '${small}' + (1140 + i * 50) + 'px'; v.src = '/clip.mp4?late' + i; document.body.append(v) }
+}
+$('play').onpointerup = () => { const probe = document.createElement('video'); probe.muted = true; probe.src = '/clip.mp4?texture3'; probe.play().catch(() => {}); $('button').play().catch(e => refused = e.name) }
 const c = document.createElement('canvas'), x = c.getContext('2d'); setInterval(() => x.fillRect(Math.random() * 99, 9, 9, 9), 50)
 $('camera').srcObject = c.captureStream(); $('call').srcObject = c.captureStream(); $('call').play().catch(e => refused = 'call ' + e.name)
 const tex = window.texture = document.createElement('video'); tex.muted = true; tex.loop = true; tex.src = '/clip.mp4?texture'; tex.play().catch(e => refused = 'texture ' + e.name)
@@ -87,6 +89,8 @@ try {
   const y = await quietly(p.page, () => document.getElementById('accept').getBoundingClientRect().top);
   await p.page.touchscreen.tap(40, y + 20); await sleep(500);
   check('a button over a clip gets the first tap', await quietly(p.page, () => accepted) === 1 && await time('hero') === 0, await quietly(p.page, () => accepted));
+  await sleep(2000); const late = await quietly(p.page, () => [...document.querySelectorAll('.late')].filter(v => v.currentTime > 0).length);
+  check('one tap starts at most one clip', late <= 1, late);
   await quietly(p.page, () => scrollTo(0, 0)); await sleep(300);
   await p.page.touchscreen.tap(160, 660); await sleep(500);
   check('a link over a clip still works', p.page.url().endsWith('#gone') && await time('linked') === 0, p.page.url());

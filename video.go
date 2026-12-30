@@ -40,7 +40,8 @@ type clips struct {
 	m      map[string]*clip
 	segs   map[string]segment
 	plain  memory[time.Time] // clips sent as they are, so later ranges must match
-	loads  chan struct{}     // downloads in memory
+	loads  chan struct{}     // clips in memory
+	pieces chan struct{}     // the same for streams, which can't wait
 	slots  chan struct{}
 	late   atomic.Int32 // deadlines missed in a row
 	resume atomic.Int64
@@ -86,7 +87,7 @@ func isVideo(b []byte) bool {
 
 func newClips(p *proxy) *clips {
 	f, _ := exec.LookPath("ffmpeg")
-	return &clips{p: p, ffmpeg: f, m: map[string]*clip{}, segs: map[string]segment{}, slots: make(chan struct{}, 2), loads: make(chan struct{}, 6)}
+	return &clips{p: p, ffmpeg: f, m: map[string]*clip{}, segs: map[string]segment{}, slots: make(chan struct{}, 2), loads: make(chan struct{}, 6), pieces: make(chan struct{}, 8)}
 }
 
 // start returns the clip for key, running load once however many ask. On a
@@ -107,9 +108,13 @@ func (c *clips) start(key string, needed bool, load func(*clip)) *clip {
 			delete(c.m, key) // tidy stops the timer, so this is still the same clip
 		})
 		go func() {
-			c.loads <- struct{}{}
+			line := c.loads
+			if strings.HasPrefix(key, "ts|") || strings.HasPrefix(key, "m4s|") {
+				line = c.pieces
+			}
+			line <- struct{}{}
 			load(e)
-			<-c.loads
+			<-line
 			close(e.done)
 			c.tidy()
 		}()

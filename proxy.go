@@ -45,6 +45,7 @@ type proxy struct {
 	langs       memory[string] // host -> language its pages declare
 	sri         memory[bool]   // URLs whose bytes are pinned by an integrity attribute
 	sized       memory[bool]   // pictures whose own size decides the layout
+	cut         memory[bool]   // pages that broke off, so the browser's copy is no good
 	big         chan struct{}  // responses that may take up a lot of memory
 }
 
@@ -167,6 +168,12 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if isManifest(r.URL.Path) && cfg.VideoHeight > 0 {
 		r.Header.Del("Range") // playlists are rewritten as a whole
+	}
+
+	if cut, _ := p.cut.Load(r.URL.String()); cut {
+		p.cut.Store(r.URL.String(), false)
+		r.Header.Del("If-None-Match")
+		r.Header.Del("If-Modified-Since")
 	}
 
 	var res *http.Response
@@ -418,13 +425,15 @@ func (p *proxy) respond(w http.ResponseWriter, r *http.Request, res *http.Respon
 	streaming := kind == kindHTML || (res.ContentLength < 0 && !asset)
 	if streaming {
 		p.streamText(w, rc, r, res, h, in, enc, kind, br, cfg)
-		if !page { // browsers show as much of a page as arrived
+		if !page {
 			settle()
+		} else if in.failed() { // browsers show as much of a page as arrived, but they keep it too
+			p.cut.Store(r.URL.String(), true)
 		}
 		return
 	}
 	wire, rest, ok := readBody(in, &http.Response{}, maxText, nil)
-	if !ok && enc != "" && in.failed() {
+	if !ok && len(wire) > 0 && enc != "" && enc != "identity" && in.failed() {
 		// Some servers state the length before compression. Complete is complete.
 		if _, err := inflate(wire, enc, 4*maxText, &slot); err == nil {
 			in.forgive()

@@ -183,15 +183,31 @@ func TestBrokenTransferLooksBroken(t *testing.T) {
 // What browsers forgive, the proxy forgives.
 func TestSloppyServers(t *testing.T) {
 	const page = "<p>cut off here"
+	asked := ""
 	_, get := testProxy(t, func(r *http.Request) *http.Response {
 		if r.URL.Path == "/a.js" { // the length was wrong, the content is whole
 			return reply(broken{strings.NewReader(gz("let whole = 1; let content = 2; let a = 3; let b = 4; let c = 5; let d = 6"))}, "Content-Type", "text/javascript", "Content-Encoding", "gzip")
 		}
+		if r.URL.Path == "/b.js" { // no compression to check it with
+			return reply(broken{strings.NewReader("let half =")}, "Content-Type", "text/javascript", "Content-Encoding", "identity")
+		}
+		asked = r.Header.Get("If-None-Match")
 		return reply(broken{strings.NewReader(page)}, "Content-Type", "text/html")
 	})
 	if s := text(get("https://a.test/", doc, "document")); !strings.HasSuffix(s, page) {
 		t.Errorf("%.80s", s)
 	}
+	if get("https://a.test/", doc, "document", "If-None-Match", "half"); asked != "" {
+		t.Error("half a page was confirmed as current")
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("half a script passed as whole")
+			}
+		}()
+		get("https://a.test/b.js", doc, "script")
+	}()
 	if s := text(get("https://a.test/a.js", doc, "script")); !strings.Contains(s, "whole") {
 		t.Errorf("%.80s", s)
 	}
@@ -354,6 +370,20 @@ func TestRestingClipsCostNothing(t *testing.T) {
 	p.clips.resume.Store(time.Now().Add(time.Minute).Unix())
 	if get("https://a.test/v.mp4", doc, "video"); n != 1 {
 		t.Errorf("%d downloads", n)
+	}
+}
+
+func TestStreamsDontQueueBehindClips(t *testing.T) {
+	p, _ := testProxy(t, nil)
+	stop := make(chan struct{})
+	defer close(stop)
+	for i := range 2 * cap(p.clips.loads) {
+		p.clips.start("clip|"+strconv.Itoa(i), false, func(*clip) { <-stop })
+	}
+	select {
+	case <-p.clips.start("ts|x", false, func(*clip) {}).done:
+	case <-time.After(2 * time.Second):
+		t.Error("stalled")
 	}
 }
 
