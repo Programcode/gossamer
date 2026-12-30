@@ -10,21 +10,20 @@ Eleven real pages, recorded once and replayed to both proxies on a simulated pho
 
 | | No proxy | Arachnidium | Gossamer | Against Arachnidium |
 |---|---|---|---|---|
-| Data, first visit | 128.9 MB | 48.6 MB | 34.0 MB | 1.4x less |
-| Data, repeat visit | 12.9 MB | 4.2 MB | 2.5 MB | 1.7x less |
-| Data for identical requests | 106.0 MB | 69.0 MB | 35.7 MB | 1.9x less |
-| First paint | 15.9 s | 58.4 s | 15.8 s | 3.7x faster |
-| First paint, repeat visit (10 pages) | 6.7 s | 35.1 s | 5.0 s | 7.0x faster |
-| Page loaded | 84.1 s | 115.8 s | 56.3 s | 2.1x faster |
-| Proxy CPU | | 178 s | 91 s | 2.0x less |
-| Proxy peak memory, average | | 746 MB | 269 MB | 2.8x less |
-| Images shown | 437 | 311 | 423 | |
+| Data, first visit | 149.2 MB | 48.2 MB | 30.6 MB | 1.6x less |
+| Data, repeat visit | 13.5 MB | 3.5 MB | 2.8 MB | 1.2x less |
+| First paint | 11.5 s | 45.7 s | 12.7 s | 3.6x faster |
+| First paint, repeat visit (10 pages) | 4.9 s | 31.4 s | 3.5 s | 8.9x faster |
+| Page loaded | 56.7 s | 100.5 s | 39.7 s | 2.5x faster |
+| Proxy CPU | | 166 s | 54 s | 3.1x less |
+| Proxy peak memory, average | | 738 MB | 251 MB | 2.9x less |
+| Images shown | 438 | 311 | 422 | |
 
-Pages that break load less, which flatters a first-visit total: Arachnidium left Wired blank. "Identical requests" removes that by running its own code over exactly the responses Gossamer's pages asked for. The images Gossamer didn't show are all on one page, AP News; those checked were carousel slides and a footer logo waiting to be scrolled to, and an icon from a prompt that no longer appears.
+Pages that break load less, which flatters a total. Arachnidium left Wired blank and showed 4 of 47 images on the New York Times. Nearly all images Gossamer didn't show are on AP News; those checked were carousel slides and a footer logo waiting to be scrolled to, and an icon from a prompt that no longer appears.
 
-By type, on identical requests: video 6.3x less, text and fonts 1.2x, images about the same. Both send AVIF, so photos can't differ much in size. On 70 of them, scored with SSIMULACRA2 at display size, Gossamer's were 15% smaller with a median of 62 against 57, and the worst tenth scored 51 against 38. The score's reference is scaled with the same Lanczos filter Gossamer uses, which favours it somewhat.
+Tap to play accounts for part of the lead: without it Gossamer sent 34 MB and used 91 s of CPU, measured on an earlier version. Both proxies send AVIF, so photos can't differ much in size. On 70 of them, scored with SSIMULACRA2 at display size, Gossamer's were 15% smaller with a median of 62 against 57, and the worst tenth scored 51 against 38. The score's reference is scaled with the same Lanczos filter Gossamer uses, which favours it somewhat.
 
-Where it doesn't win: Wired and Wikipedia are about even on data, video makes the New York Times cost more than twice Arachnidium's CPU, and blocking The Guardian's tracker leaves errors in its console that a reader never sees.
+Where it doesn't win: Wired, Wikipedia and GitHub are about even on data, a first visit paints slightly later than with no proxy at all, and blocking The Guardian's tracker leaves errors in its console that a reader never sees.
 
 ## What it does
 

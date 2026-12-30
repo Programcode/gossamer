@@ -38,14 +38,14 @@ build yuv -DTEST=OFF & pids+=($!)
 build brotli -DBROTLI_DISABLE_TESTS=ON & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 build avif -DAVIF_CODEC_AOM=SYSTEM -DAVIF_CODEC_SVT=SYSTEM -DAVIF_LIBYUV=SYSTEM -DAVIF_BUILD_APPS="${APPS:-OFF}" -DAVIF_BUILD_TESTS=OFF -DAVIF_LIBSHARPYUV=SYSTEM -DAVIF_ZLIBPNG=SYSTEM -DAVIF_JPEG=SYSTEM
-# HarfBuzz ships its whole subsetter as one file, and woff2 is ten.
+# HarfBuzz lists its subsetter's sources in one file. Compiled as one, it needs more
+# than 2 GB of memory; one by one, a third of that.
 mkdir -p "$SRC/o" && cd "$SRC/o"
-c++ $CXXFLAGS -std=c++17 -DHB_NO_MMAP -c "$SRC/harfbuzz/src/harfbuzz-subset.cc" -o hb.o &
-for f in font glyph normalize table_tags transform variable_length woff2_common woff2_dec woff2_enc woff2_out; do
-  c++ $CXXFLAGS -std=c++17 -include cstdint -I"$OUT/include" -I"$SRC/woff2/include" -c "$SRC/woff2/src/$f.cc" -o "w_$f.o"
-done
-wait
-ar rcs "$OUT/lib/libgsmfont.a" hb.o w_*.o
+{ sed -n 's/^#include "\(.*\.cc\)"$/harfbuzz\/src \1/p' "$SRC/harfbuzz/src/harfbuzz-subset.cc"
+  printf 'woff2/src %s.cc\n' font glyph normalize table_tags transform variable_length woff2_common woff2_dec woff2_enc woff2_out
+} | xargs -P "${JOBS:-2}" -L 1 sh -c 'exec c++ -O2 -fPIC -std=c++17 -w -DHB_NO_MMAP -include cstdint -I"$0/include" -I"$1/woff2/include" -c "$1/$2/$3" -o "$(echo "$2/$3" | tr / _).o"' "$OUT" "$SRC"
+rm -f "$OUT/lib/libgsmfont.a"
+ar rcs "$OUT/lib/libgsmfont.a" *.o
 mkdir -p "$OUT/include/harfbuzz" && cp "$SRC"/harfbuzz/src/hb*.h "$OUT/include/harfbuzz/" && cp -r "$SRC/woff2/include/woff2" "$OUT/include/"
 rm -f "$OUT"/lib/*.so*
 # Their licences ask to travel with the binary.
