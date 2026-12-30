@@ -20,12 +20,14 @@ async function start(site, mode, id) {
   docker('run', '-d', '--rm', '--name', org, '--network', 'gsm-bench', '-v', `${here}:/bench:ro`, '-v', '/usr:/usr:ro', 'gossamer-bench', 'sh', '-c',
     `IP=$(hostname -i); echo nameserver $IP > /etc/resolv.conf; /bench/out/replay tunnel -listen $IP:8080 & exec /bench/out/replay serve -dir /bench/corpus/${site} -extra /bench/extra -ip $IP -rtt 20ms`);
   const ip = ipOf(org);
-  const box = ['run', '-d', '--name', prx, '--network', 'gsm-bench', '--cpus', o.cpus, '--memory', '3g', '-e', 'SSL_CERT_FILE=/bench/corpus/ca.pem', '-e', 'REQUESTS_CA_BUNDLE=/bench/corpus/ca.pem', '-v', `${here}:/bench:ro`, '-v', '/usr:/usr:ro'];
+  const box = ['run', '-d', '--name', prx, '--network', 'gsm-bench', '--cpus', o.cpus, '--memory', '3g', '-e', 'SSL_CERT_FILE=/bench/corpus/ca.pem', '-e', 'REQUESTS_CA_BUNDLE=/bench/corpus/ca.pem', '-v', `${here}:/bench:ro`, '-v', '/usr:/usr:ro', '-v', '/etc/ssl:/etc/ssl:ro'];
   const dns = `echo nameserver ${ip} > /etc/resolv.conf`;
   if (mode === 'direct') return { org, ca: here + '/corpus/ca.pem', target: ip + ':8080', stop() { cleanupOne(org); } };
   if (mode === 'arachnidium') docker(...box, '-v', `${o.ref}:/src:ro`, ...(process.env.UV_PYTHON_INSTALL_DIR ? ['-v', `${process.env.UV_PYTHON_INSTALL_DIR}:${process.env.UV_PYTHON_INSTALL_DIR}:ro`] : []), 'gossamer-bench', 'sh', '-c',
     // His code, unmodified: only the listener differs, a plain proxy port instead of WireGuard.
     `${dns}; cp -r /src /app; cd /app; sed -i 's/"ENABLE_GUI": true/"ENABLE_GUI": false/' defaults.json; echo '{"server_key":"kO3Zm0v1bEr0yVvBzJcSgOqk7gq2m2n2oUuGm7wq2Gk=","client_key":"kO3Zm0v1bEr0yVvBzJcSgOqk7gq2m2n2oUuGm7wq2Gk="}' > wg-keys.json; exec /src/.venv/bin/python -c "from mitmproxy.tools.main import mitmdump; mitmdump(args=['-s','addon.py','--mode','regular@8080','--listen-host','0.0.0.0','--set','http3=false','--set','block_global=false','--set','ssl_verify_upstream_trusted_ca=/bench/corpus/ca.pem','-q'])"`);
+  else if (mode === 'compy') docker(...box, '-v', `${process.env.COMPY}:/compy:ro`, 'gossamer-bench', 'sh', '-c', // built from source, default settings
+    `${dns}; mkdir /d; cd /d; openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 9 -subj /CN=compy; exec /compy -host :8080 -ca ca.pem -cakey ca.key`);
   else {
     const cfg = { listen: ':8080', wireguard: '', dashboard: '', upstream_ca: '/bench/corpus/ca.pem', ...JSON.parse(o.config) };
     docker(...box, '-v', `${root}/gossamer:/gossamer:ro`, '-e', `CFG=${JSON.stringify(cfg)}`, '-e', `GOSSAMER_LOG=${process.env.REQLOG || ''}`, '-e', `GOSSAMER_CPUPROFILE=${process.env.PROFILE ? '/d/cpu.prof' : ''}`, 'gossamer-bench', 'sh', '-c', `${dns}; mkdir /d; echo "$CFG" > /d/config.json; exec /gossamer -data /d`);

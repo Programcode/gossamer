@@ -23,6 +23,8 @@ Pages that break load less, which flatters a total. Arachnidium left Wired blank
 
 Tap to play accounts for part of the lead: without it Gossamer sent 34 MB and used 91 s of CPU, measured on an earlier version. Both proxies send AVIF, so photos can't differ much in size. On 70 of them, scored with SSIMULACRA2 at display size, Gossamer's were 15% smaller with a median of 62 against 57, and the worst tenth scored 51 against 38. The score's reference is scaled with the same Lanczos filter Gossamer uses, which favours it somewhat.
 
+[compy](https://github.com/barnacs/compy), an older proxy written in Go, went through the same test on another machine, next to Gossamer: 102 MB against 31 MB on a first visit, and 51.6 s against 37.3 s until pages had loaded. It is far lighter to run, with a quarter of the CPU time and memory. At the same SSIMULACRA2 score, Gossamer's pictures are 39% smaller than compy's and than those of [bandwidth-hero-proxy](https://github.com/ayastreb/bandwidth-hero-proxy), at their default qualities.
+
 Where it doesn't win: Wired, Wikipedia and GitHub are about even on data, a first visit paints slightly later than with no proxy at all, and blocking The Guardian's tracker leaves errors in its console that a reader never sees.
 
 ## What it does
@@ -106,7 +108,7 @@ The dashboard covers the common ones. `config.json` in the data folder has the r
 ```sh
 cd bench && npm i && ./image.sh && ./lists.sh && CGO_ENABLED=0 go build -o out/ ./cmd/...
 node record.mjs nytimes 9100 && node complete.mjs nytimes   # once per site in sites.json
-ARACHNIDIUM=/path/to/Arachnidium node run.mjs --runs 3 --repeat --jobs 3
+ARACHNIDIUM=/path/to/Arachnidium node run.mjs --runs 3 --repeat --jobs 3   # or COMPY=/path/to/compy ... --modes compy,gossamer
 node report.mjs out/results.json
 ```
 

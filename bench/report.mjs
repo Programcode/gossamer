@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 const R = process.argv.slice(2).flatMap(f => JSON.parse(fs.readFileSync(f)));
 const med = a => { a = a.filter(x => x >= 0).sort((x, y) => x - y); return a.length ? (a[(a.length - 1) >> 1] + a[a.length >> 1]) / 2 : NaN; };
-const modes = ['direct', 'arachnidium', 'gossamer'].filter(m => R.some(r => r.mode === m)), siteList = [...new Set(R.map(r => r.site))].sort();
+const modes = ['direct', 'arachnidium', 'compy', 'gossamer'].filter(m => R.some(r => r.mode === m)), siteList = [...new Set(R.map(r => r.site))].sort();
 const seen = i => i[1] > 1 && i[2] > 1, key = i => i[0].split('?')[0];
 const shown = r => new Set(r.imgs.filter(i => seen(i) && i[3] > 0).map(key)).size;
 const base = r => R.find(d => d.mode === 'direct' && d.site === r.site && d.visit === r.visit);
